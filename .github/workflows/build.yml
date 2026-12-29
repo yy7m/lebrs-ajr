@@ -9,8 +9,6 @@ jobs:
         with:
           repository: cinnabar-mc/cinnabar
           path: cinnabar
-      - name: Show touch API
-        run: grep -rn -A45 "interface touch" cinnabar/crates/mod-api/wit
       - name: Build
         working-directory: cinnabar
         run: |
@@ -31,7 +29,7 @@ jobs:
                   if not n:
                       return bytes(out)
           name = b"cinnabar:grants"
-          body = leb(len(name)) + name + b'{"movement":true}'
+          body = leb(len(name)) + name + b'{"movement":true,"controls":true}'
           with open("jumpreset.wasm", "ab") as f:
               f.write(b"\x00" + leb(len(body)) + body)
           PY
