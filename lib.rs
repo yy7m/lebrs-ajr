@@ -9,9 +9,15 @@ use mod_api::bindings::{
 };
 
 /// Starting chance to jump after each hit, 0 to 100.
-const START_CHANCE: u64 = 70;
+const START_CHANCE: u64 = 100;
+/// Quiet time (20 ticks = 1 second) after which a hit starts a new trade.
+const TRADE_GAP_TICKS: u64 = 40;
 
 thread_local! {
+    static NEED_SPRINT: Cell<bool> = Cell::new(false);
+    static SKIP_FIRST: Cell<bool> = Cell::new(false);
+    static WAS_GROUND: Cell<bool> = Cell::new(false);
+    static LAST_HIT: Cell<Option<u64>> = Cell::new(None); // tick
     static CHANCE: Cell<u64> = Cell::new(START_CHANCE);
     static ON: Cell<bool> = Cell::new(true);
     static LAST: Cell<Option<(u64, u64)>> = Cell::new(None); // (session, knockback)
@@ -43,16 +49,20 @@ fn button(id: &str, label: &str, right: f32) -> Button {
         label: label.to_string(),
         anchor: Anchor::TopRight,
         offset: Point { x: right, y: 60.0 },
-        size: Point { x: 40.0, y: 28.0 },
+        size: Point { x: 56.0, y: 28.0 },
     }
 }
 
 fn buttons() {
-    let toggle = if ON.get() { "ON" } else { "OFF" };
+    let on = if ON.get() { "ON" } else { "OFF" };
+    let chance = format!("{}%", CHANCE.get());
+    let sprint = if NEED_SPRINT.get() { "SPR ON" } else { "SPR OFF" };
+    let first = if SKIP_FIRST.get() { "1ST ON" } else { "1ST OFF" };
     let _ = touch::set_buttons(&[
-        button("jr-minus", "-10", 96.0),
-        button("jr-toggle", toggle, 52.0),
-        button("jr-plus", "+10", 8.0),
+        button("jr-first", first, 188.0),
+        button("jr-sprint", sprint, 128.0),
+        button("jr-chance", &chance, 68.0),
+        button("jr-toggle", on, 8.0),
     ]);
 }
 
@@ -62,9 +72,11 @@ fn read_buttons() {
     };
     for id in &presses {
         match id.as_str() {
-            "jr-minus" => CHANCE.set(CHANCE.get().saturating_sub(10)),
-            "jr-plus" => CHANCE.set((CHANCE.get() + 10).min(100)),
+            // 10, 20, ... 100, then back to 10.
+            "jr-chance" => CHANCE.set(CHANCE.get() % 100 + 10),
             "jr-toggle" => ON.set(!ON.get()),
+            "jr-sprint" => NEED_SPRINT.set(!NEED_SPRINT.get()),
+            "jr-first" => SKIP_FIRST.set(!SKIP_FIRST.get()),
             _ => {}
         }
     }
@@ -72,6 +84,10 @@ fn read_buttons() {
         buttons();
         show();
     }
+}
+
+fn sprinting() -> bool {
+    matches!(gameplay::read_movement_input(), Ok(Some(i)) if i.sprint)
 }
 
 struct JumpReset;
@@ -89,8 +105,19 @@ impl Guest for JumpReset {
         };
         let now = (m.session, m.knockback_sequence);
         let before = LAST.replace(Some(now));
+        // Ground state from the frame before, in case the knockback already lifted us.
+        let grounded = WAS_GROUND.replace(m.on_ground) || m.on_ground;
         let hit = matches!(before, Some((s, k)) if s == now.0 && k != now.1);
-        if !hit || !m.eligible || !ON.get() {
+        if !hit {
+            return;
+        }
+        let first = LAST_HIT
+            .replace(Some(m.tick))
+            .is_none_or(|t| m.tick.saturating_sub(t) > TRADE_GAP_TICKS);
+        if !ON.get() || !m.eligible || !grounded {
+            return;
+        }
+        if (SKIP_FIRST.get() && first) || (NEED_SPRINT.get() && !sprinting()) {
             return;
         }
         HITS.set(HITS.get() + 1);
