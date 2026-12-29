@@ -8,7 +8,6 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: cinnabar-mc/cinnabar
-          ref: dev
           path: cinnabar
       - name: Show touch API
         run: grep -rn -A45 "interface touch" cinnabar/crates/mod-api/wit
