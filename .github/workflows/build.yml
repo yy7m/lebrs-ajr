@@ -1,0 +1,42 @@
+name: build
+on: [push, workflow_dispatch]
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: cinnabar-mc/cinnabar
+          ref: dev
+          path: cinnabar
+      - name: Show touch API
+        run: grep -rn -A45 "interface touch" cinnabar/crates/mod-api/wit
+      - name: Build
+        working-directory: cinnabar
+        run: |
+          cp ../lib.rs examples/mods/hello/src/lib.rs
+          rustup target add wasm32-unknown-unknown
+          cargo build -p hello-mod --release --target wasm32-unknown-unknown --locked
+          cargo run -p mod-host --bin mod-host --locked -- pack \
+            target/wasm32-unknown-unknown/release/hello_mod.wasm ../jumpreset.wasm
+      - name: Add permissions
+        run: |
+          python3 - <<'PY'
+          def leb(n):
+              out = bytearray()
+              while True:
+                  b = n & 127
+                  n >>= 7
+                  out.append(b | (128 if n else 0))
+                  if not n:
+                      return bytes(out)
+          name = b"cinnabar:grants"
+          body = leb(len(name)) + name + b'{"movement":true}'
+          with open("jumpreset.wasm", "ab") as f:
+              f.write(b"\x00" + leb(len(body)) + body)
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: jumpreset
+          path: jumpreset.wasm
